@@ -1,7 +1,7 @@
 """Decode verified DWD TEMP ascent subsets; publish portable, unit-explicit JSON.
 
-Only template 309057 is supported initially. No descent, dropsonde, trajectory,
-or invented humidity/height values are accepted. Requires ECMWF ecCodes.
+Only template 309057 is supported initially. No descent, dropsonde or standalone
+trajectory templates or invented humidity/height values. Requires ECMWF ecCodes.
 """
 import argparse
 import hashlib
@@ -120,6 +120,32 @@ def flight_endpoints(h, levels, launch, observations):
     return result
 
 
+def flight_trajectory(h, levels, launch, observations):
+    """Keep measured ascent positions aligned with accepted thermodynamic levels.
+
+    Missing positions remain explicit gaps. A wind-shear position, rejected
+    level or missing displacement must never become part of the balloon path.
+    """
+    lat, lon = array(h, 'latitude'), array(h, 'longitude')
+    if len(lat) != 1 or len(lon) != 1 or not all(valid(v) for v in (lat[0], lon[0])):
+        return []
+    accepted = {(row['height_m'], row['pressure_hpa']) for row in levels}
+    result = []
+    for z, p, dy, dx, elapsed in zip(*(observations[key] for key in (
+            'nonCoordinateGeopotentialHeight', 'pressure', 'latitudeDisplacement',
+            'longitudeDisplacement', 'timePeriod'))):
+        if not valid(z) or not valid(p) or (round(z, 2), round(p / 100, 3)) not in accepted:
+            continue
+        accepted.remove((round(z, 2), round(p / 100, 3)))
+        point = dict(height_m=round(z, 2), latitude=None, longitude=None)
+        if valid(dy) and valid(dx) and -90 <= lat[0]+dy <= 90 and -180 <= lon[0]+dx <= 180:
+            point.update(latitude=round(lat[0]+dy, 5), longitude=round(lon[0]+dx, 5))
+        if valid(elapsed) and 0 <= elapsed <= 43200:
+            point['time'] = (launch+timedelta(seconds=elapsed)).isoformat().replace('+00:00', 'Z')
+        result.append(point)
+    return result
+
+
 def decode_subset(h, station, source, message):
     actual = f'{int(scalar(h, "blockNumber")):02d}{int(scalar(h, "stationNumber")):03d}'
     if actual != station:
@@ -141,7 +167,8 @@ def decode_subset(h, station, source, message):
                 retrieved_at=datetime.now(UTC).isoformat().replace('+00:00', 'Z'),
                 source_url=source, message_sha256=hashlib.sha256(message).hexdigest(),
                 template=309057, height_reference='geopotential metres MSL',
-                station_height_m=ground, levels=rows, **flight_endpoints(h,rows,launch,observations))
+                station_height_m=ground, levels=rows, trajectory=flight_trajectory(h,rows,launch,observations),
+                **flight_endpoints(h,rows,launch,observations))
 
 
 def decode(data, station, source):

@@ -23,6 +23,8 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(p['levels'][-1]['pressure_hpa'], 6.03)
         self.assertEqual(p['ascent_end']['height_m'], 33872.4)
         self.assertEqual(p['ascent_end']['time'], '2026-10-26T12:36:50Z')
+        self.assertEqual(len(p['trajectory']), 3371)
+        self.assertEqual(p['trajectory'][-1]['height_m'], 33872.4)
         # Removing a pressure is still a structural error, not a license to zip
         # unequal arrays or silently discard an arbitrary trailing observation.
         original = dwd.array
@@ -63,6 +65,26 @@ class DecoderTests(unittest.TestCase):
         self.assertAlmostEqual(p['ascent_start']['latitude'],54.52727)
         self.assertAlmostEqual(p['ascent_end']['longitude'],11.13064)
         self.assertEqual(p['ascent_end']['height_m'],p['levels'][-1]['height_m'])
+        self.assertEqual(len(p['trajectory']), len(p['levels']))
+        self.assertEqual(p['trajectory'][0]['latitude'], 54.52727)
+        self.assertEqual(p['trajectory'][-1]['longitude'], 11.13064)
+        self.assertEqual(p['trajectory'][-1]['time'], p['ascent_end']['time'])
+
+    def test_missing_balloon_position_remains_a_gap(self):
+        h = dwd.ec.codes_new_from_message(next(dwd.frames((FIXTURES/'schleswig.bufr').read_bytes())))
+        try:
+            dwd.ec.codes_set(h, 'unpack', 1)
+            observations = dwd.sounding_arrays(h)
+            rows = dwd.clean_levels(*(observations[k] for k in ('nonCoordinateGeopotentialHeight','pressure','airTemperature','dewpointTemperature')))
+            observations['latitudeDisplacement'][100] = dwd.ec.CODES_MISSING_DOUBLE
+            launch = datetime(2026,10,25,22,44,54,tzinfo=timezone.utc)
+            trajectory = dwd.flight_trajectory(h, rows, launch, observations)
+            missing = next(p for p in trajectory if p['height_m'] == round(observations['nonCoordinateGeopotentialHeight'][100],2))
+            self.assertIsNone(missing['latitude'])
+            self.assertIsNone(missing['longitude'])
+            self.assertIsNotNone(trajectory[0]['latitude'])
+        finally:
+            dwd.ec.codes_release(h)
 
     def test_wrong_station(self):
         self.assertEqual(dwd.decode((FIXTURES / 'schleswig.bufr').read_bytes(), '10184', 'test'), [])

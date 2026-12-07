@@ -4,6 +4,7 @@ const path = require('node:path');
 const {soundingResponse} = require('./sounding.cjs');
 const ORIGIN = 'labor://app';
 if (app.commandLine.hasSwitch('smoke-test')) {
+  app.disableHardwareAcceleration();
   const profilePath = path.join(app.getPath('temp'), 'AtmosphaerenLabor-smoke-profile');
   require('node:fs').mkdirSync(profilePath, {recursive: true});
   app.setPath('userData', profilePath);
@@ -33,7 +34,8 @@ app.whenReady().then(() => {
   const smoke = app.commandLine.hasSwitch('smoke-test');
   const window = new BrowserWindow({width: 1440, height: 960, minWidth: 780, minHeight: 600, show: !smoke,
     backgroundColor: '#101e2e', title: 'Atmosphärenlabor', autoHideMenuBar: true,
-    webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true}});
+    webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: !smoke, offscreen: smoke}});
+  if(smoke)window.webContents.setFrameRate(60);
   window.webContents.setWindowOpenHandler(({url}) => {external(url); return {action: 'deny'};});
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== ORIGIN + '/index.html') {event.preventDefault(); external(url);}

@@ -14,6 +14,7 @@ vm.runInContext(script.slice(script.indexOf('const g='),script.indexOf('\nconst 
 vm.runInContext(script.slice(script.indexOf('function es('),script.indexOf('// Pseudoadiabatic')),context);
 for(const name of ['parseSoundingRows','csvToRows','dwdToRows','smoothSurfaceMesh','diagnostics','rowAtHeight','chartLandmarks','arrangeCallouts','flightEndpointInfo','cloudScenario','cloudSymbol','cloudFormHint','visibleChartRows','freezingPoints','lowerChartFocus','horizontalChartRange','surfaceCoordinates','heightPressureTicks','sampleHeightSurface','adjustedSoundingPoint','graphTermKeys','graphHelpHit','compareStabilityGradient','saturatedStabilityGradient','stabilityLayers','stabilityDescription','referenceTemperatureLines','explanatoryAbbreviations','buildAbbreviationMatcher','explanatoryAbbreviationMatches','learningTopics','learningText','matchingLearningTopics']) vm.runInContext(extract(name),context);
 for(const name of ['windVector','windAtHeight','airMassAtHeight','airMassCloudLayers','airTemperatureColor'])vm.runInContext(extract(name),context);
+for(const name of ['rotateAirPoint','airParticlePoint','balloonTrackData'])vm.runInContext(extract(name),context);
 const fixture=()=>JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'fixtures/profile.json'),'utf8'));
 
 test('air column wind vectors preserve FROM convention, calm and circular direction interpolation',()=>{
@@ -24,6 +25,30 @@ test('air column wind vectors preserve FROM convention, calm and circular direct
  const changed=context.windAtHeight(rows,500,{...defaults,wind0:15},defaults);assert.equal(changed.source,'scenario');assert.notEqual(changed.u,middle.u);
  assert.equal(context.windAtHeight([{z:0},{z:1000}],500,defaults,defaults),null);assert.equal(context.windAtHeight(rows,1100,defaults,defaults),null);
  const calm=context.windAtHeight(null,0,{...defaults,wind0:0});assert.equal(calm.direction,null);assert.equal(calm.speed,0);assert.equal(JSON.stringify(rows),before);
+});
+
+test('particle movement follows wind components with a common speed scale and keeps calm still',()=>{
+ const seed=7,a=context.airParticlePoint({u:5,v:0},seed,0),b=context.airParticlePoint({u:5,v:0},seed,.01),c=context.airParticlePoint({u:10,v:0},seed,.01);
+ assert.ok(b.x>a.x);assert.equal(a.y,b.y);assert.ok(Math.abs((c.x-a.x)-2*(b.x-a.x))<1e-9);
+ const north=context.airParticlePoint({u:0,v:5},seed,.01),north0=context.airParticlePoint({u:0,v:5},seed,0);assert.ok(north.y>north0.y);assert.equal(north.x,north0.x);
+ assert.equal(JSON.stringify(context.airParticlePoint({u:0,v:0},seed,0)),JSON.stringify(context.airParticlePoint({u:0,v:0},seed,100)));
+ assert.equal(context.airParticlePoint(null,seed,0),null);
+ for(let k=0;k<132;k++){const p=context.airParticlePoint({u:60,v:-20},k,1000);assert.ok(Math.hypot(p.x,p.y)<=.880001);}
+});
+
+test('camera rotates freely over top and bottom, rolls and preserves distances',()=>{
+ const a=context.rotateAirPoint(.5,.2,1,-.55,.4,0),b=context.rotateAirPoint(.5,.2,1,-.55,Math.PI,0),c=context.rotateAirPoint(.5,.2,1,-.55,.4,Math.PI/2);
+ const length=p=>Math.hypot(...p);assert.ok(Math.abs(length(a)-Math.hypot(.5,.2,1))<1e-10);assert.ok(Math.abs(length(a)-length(b))<1e-10);
+ assert.ok(Math.abs(c[0]+a[1])<1e-10);assert.ok(Math.abs(c[1]-a[0])<1e-10);assert.notEqual(a[1],b[1]);
+ assert.ok(context.rotateAirPoint(0,1,0,0,Math.PI/2)[1]<0);assert.ok(context.rotateAirPoint(0,0,1,0,Math.PI/2)[2]<0);
+});
+
+test('balloon path uses measured positions, breaks gaps, crops at visible height and does not connect endpoints',()=>{
+ const trajectory=[{height_m:50,latitude:54,longitude:10},{height_m:550,latitude:54.01,longitude:10.01},{height_m:700,latitude:null,longitude:null},{height_m:800,latitude:54.02,longitude:10.02},{height_m:1500,latitude:54.03,longitude:10.03}],before=JSON.stringify(trajectory);
+ const data=context.balloonTrackData({trajectory},null,50,1000);assert.equal(data.kind,'measured');assert.equal(data.segments.length,2);assert.equal(data.segments[0].length,2);assert.equal(data.segments[1].at(-1).z,1000);assert.equal(data.segments[1].at(-1).clipped,true);assert.ok(data.segments[0][1].east>0);assert.equal(JSON.stringify(trajectory),before);
+ const ends=context.balloonTrackData({ascent_start:trajectory[0],ascent_end:trajectory.at(-1)},null,50,2000);assert.equal(ends.kind,'endpoints');assert.ok(ends.segments.every(s=>s.length===1));
+ assert.equal(context.balloonTrackData(null,null,0,3000).kind,'none');
+ const real=context.balloonTrackData(fixture(),null,45.8,3000);assert.equal(real.kind,'measured');assert.ok(real.points>100);assert.equal(real.segments.at(-1).at(-1).z,3000);
 });
 
 test('air column uses environmental temperature and dewpoint, and distinguishes moist from possible cloud layers',()=>{
