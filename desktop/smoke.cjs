@@ -75,6 +75,10 @@ module.exports = window => {
         if(airCanvas.dataset.topFace!=='Oberseite')throw Error('Upper cylinder face orientation missing');
         airCanvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));if(el<=Math.PI/2||+airCanvas.dataset.scale!==cameraScale)throw Error('Free tilt or fixed zoom failed');
         airCanvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true}));if(roll===0)throw Error('Roll rotation failed');
+        const dragRect=airCanvas.getBoundingClientRect(),dragPitch=el,dragZoom=viewZoom;
+        pointers.set(9001,{x:100,y:100,button:0});gesture=gestureInfo();
+        airCanvas.dispatchEvent(new PointerEvent('pointermove',{pointerId:9001,pointerType:'mouse',buttons:1,clientX:dragRect.left+100*dragRect.width/airCanvas.width,clientY:dragRect.top+80*dragRect.height/airCanvas.height,bubbles:true}));
+        pointers.clear();gesture=null;if(el>=dragPitch||viewZoom!==dragZoom)throw Error('Inverted vertical mouse drag failed');
         document.getElementById('airSide').click();motionControl.checked=true;motionControl.dispatchEvent(new Event('change',{bubbles:true}));
         const fixedScale=+airCanvas.dataset.scale;az+=.8;el+=.15;drawSurface();
         if(+airCanvas.dataset.scale!==fixedScale||viewZoom!==originalZoom)throw Error('Rotating the air column changed zoom');
