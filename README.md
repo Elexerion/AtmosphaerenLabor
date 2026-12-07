@@ -2,6 +2,16 @@
 
 Deutschsprachiges Lernlabor für atmosphärische Stabilität, mit gemeinsamer HTML/JavaScript-Oberfläche für Android und Windows. Keine Flugwetterberatung.
 
+## Version 1.2.0: räumliche Luftsäule
+
+Die neue Standardansicht zeigt die Umgebung als schematische Luftsäule mit Höhe, Temperaturfarben, Feuchteringen und Windpfeilen. Der Kompass dreht sich mit; Pfeile zeigen in Strömungsrichtung, Gradangaben nennen die meteorologische Herkunft. „Sichtbare Höhe“ beschränkt den Ausschnitt, „Höhe untersuchen“ markiert eine Schicht und zeigt Temperatur, Taupunkt, relative Feuchte, Wind und Druck. Eine Wertetabelle und ein neues Lernkapitel erklären die Darstellung. Der Durchmesser ist schematisch; aus einem Sondenprofil werden keine horizontalen Wetterunterschiede oder vertikalen Windgeschwindigkeiten abgeleitet. Quelle, Meldetermin, Alter und Szenariozustand bleiben sichtbar.
+
+Die Luftsäule verwendet Umgebungstemperatur und Umgebungstaupunkt. Optionale DWD-Windmessungen bleiben beim Import als Ost-/Nordkomponenten erhalten; dazwischen werden Vektoren interpoliert. Fehlende Winddaten bleiben unbekannt. CSV unterstützt zusätzlich einheitenklare Windspalten oder Wyoming DRCT/SKNT, letzteres in Knoten. Die Windregler übernehmen gerundete Messwerte für Boden/6 km, soweit vorhanden; Änderungen wirken in der Luftsäule als Vektorabweichung vom Ladezustand. Ohne Sonde stammt der Wind aus dem eingestellten Modellprofil (0–6 km linear, darüber konstant). Separates Winddiagramm und Konvektionsbewertung bleiben beim linearen Modellwindprofil.
+
+Wolkensymbole markieren ausschließlich heuristische Feuchteschichten ab 100 m Dicke: ab 95 % relativer Feuchte gefüllt, von 85 bis unter 95 % hohl. Das sind keine beobachteten Wolken, keine kalibrierte Wolkenwahrscheinlichkeit und keine verifizierten Wolkengrenzen. Grundlage zur Einordnung: [NWS: Feuchte und Sättigung](https://www.weather.gov/lmk/humidity), [NWS: Windrichtung](https://www.weather.gov/ggw/GlossaryW).
+
+Die bisherige Auftriebsfläche bleibt als optionale Fachansicht erhalten. Beide Ansichten haben einen festen Projektionsmaßstab beim Drehen; nur explizite Zoom-Bedienung verändert den Zoom. Ansichtsmodus und Höhenregler werden gespeichert. Die Windows-Startprüfung kontrolliert beide Kameras, Messwind, Szenarioänderungen, Wiederherstellung und mobile Darstellung; Einheiten-, Richtungs- und Feuchteprüfungen decken die neuen Datenpfade ab.
+
 ## Anwendungen
 
 - **Android 8 oder neuer (einschließlich Android 10):** Debug-APK aus dem Workflow `Android APK erstellen`. Auf einem Android-10-Gerät muss die Bedienung zusätzlich geprüft werden; der CI-Build ersetzt keinen Gerätetest.

@@ -13,7 +13,29 @@ const context=vm.createContext({URL,Date,console});
 vm.runInContext(script.slice(script.indexOf('const g='),script.indexOf('\nconst defs=')),context);
 vm.runInContext(script.slice(script.indexOf('function es('),script.indexOf('// Pseudoadiabatic')),context);
 for(const name of ['parseSoundingRows','csvToRows','dwdToRows','smoothSurfaceMesh','diagnostics','rowAtHeight','chartLandmarks','arrangeCallouts','flightEndpointInfo','cloudScenario','cloudSymbol','cloudFormHint','visibleChartRows','freezingPoints','lowerChartFocus','horizontalChartRange','surfaceCoordinates','heightPressureTicks','sampleHeightSurface','adjustedSoundingPoint','graphTermKeys','graphHelpHit','compareStabilityGradient','saturatedStabilityGradient','stabilityLayers','stabilityDescription','referenceTemperatureLines','explanatoryAbbreviations','buildAbbreviationMatcher','explanatoryAbbreviationMatches','learningTopics','learningText','matchingLearningTopics']) vm.runInContext(extract(name),context);
+for(const name of ['windVector','windAtHeight','airMassAtHeight','airMassCloudLayers','airTemperatureColor'])vm.runInContext(extract(name),context);
 const fixture=()=>JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'fixtures/profile.json'),'utf8'));
+
+test('air column wind vectors preserve FROM convention, calm and circular direction interpolation',()=>{
+ const defaults={wind0:10,windDir0:270,wind6:20,windDir6:0};
+ const east=context.windAtHeight(null,0,defaults);assert.ok(Math.abs(east.u-10)<1e-10);assert.ok(Math.abs(east.v)<1e-10);assert.equal(east.direction,270);
+ const rows=[{z:0,...context.windVector(10,350)},{z:1000,...context.windVector(10,10)}],before=JSON.stringify(rows);
+ const middle=context.windAtHeight(rows,500,defaults,defaults);assert.ok(middle.direction<1||middle.direction>359);assert.ok(middle.v<0);assert.equal(middle.source,'sounding');
+ const changed=context.windAtHeight(rows,500,{...defaults,wind0:15},defaults);assert.equal(changed.source,'scenario');assert.notEqual(changed.u,middle.u);
+ assert.equal(context.windAtHeight([{z:0},{z:1000}],500,defaults,defaults),null);assert.equal(context.windAtHeight(rows,1100,defaults,defaults),null);
+ const calm=context.windAtHeight(null,0,{...defaults,wind0:0});assert.equal(calm.direction,null);assert.equal(calm.speed,0);assert.equal(JSON.stringify(rows),before);
+});
+
+test('air column uses environmental temperature and dewpoint, and distinguishes moist from possible cloud layers',()=>{
+ const defaults={wind0:10,windDir0:270,wind6:20,windDir6:0};
+ const pro={rows:[{z:0,p:100000,T:300,Te:283.15,Tde:283.15,Td:290,B:0},{z:1000,p:90000,T:290,Te:273.15,Tde:273.15,Td:280,B:.1}]};
+ const row=context.airMassAtHeight(pro,500,null,defaults,null);assert.ok(Math.abs(row.temperature-5)<1e-10);assert.equal(row.rh,100);assert.ok(Math.abs(row.dewpoint-5)<1e-10);
+ assert.equal(context.airMassAtHeight(pro,1100,null,defaults,null),null);
+ const before=JSON.stringify(pro),cloud=context.airMassCloudLayers(pro,1000);assert.equal(cloud.length,1);assert.equal(cloud[0].kind,'possible');assert.equal(cloud[0].top,1000);assert.equal(JSON.stringify(pro),before);
+ const moist={rows:pro.rows.map(r=>({...r,Tde:context.dew(context.es(r.Te)*.90)}))};assert.equal(context.airMassCloudLayers(moist,1000)[0].kind,'outline');
+ const dry={rows:pro.rows.map(r=>({...r,Tde:context.dew(context.es(r.Te)*.50)}))};assert.equal(context.airMassCloudLayers(dry,1000).length,0);
+ const observed=context.dwdToRows(fixture(),'10035','2026-10-26','00');assert.ok(Number.isFinite(observed[0].u));assert.ok(Math.abs(Math.hypot(observed[0].u,observed[0].v)-1.7)<1e-9);
+});
 test('clouds fill only when saturation is reached; outline never paints a fill',()=>{
   const rows=[{z:0,B:-.01},{z:1000,B:-.02}],profile={rows,lcl:500};
   assert.equal(context.cloudScenario(profile,0),'outline');
@@ -38,6 +60,13 @@ test('Wyoming CSV headers remain accepted and empty dewpoints are not zero',()=>
   const csv='pressure_hPa,geopotential height_m,temperature_C,dew point temperature_C\n1000,46,10,5\n900,1046,4,\n800,2046,-2,-5\n700,3046,-8,-12\n600,4046,-14,-18\n500,5046,-20,-25';
   const rows=context.csvToRows(csv);assert.equal(rows.length,5);assert.equal(context.parseSoundingRows(rows).length,5);
   assert.equal(rows[0].z,46);assert.equal(rows[0].p,100000);
+});
+
+test('CSV wind retains explicit units and never invents measurements for absent wind columns',()=>{
+ const csv='PRES,HGHT,TEMP,DWPT,DRCT,SKNT\n1000,40,15,10,270,20\n900,1000,8,2,350,10';
+ const rows=context.csvToRows(csv);assert.equal(rows.length,2);assert.ok(Math.abs(rows[0].u-20*.514444)<1e-8);assert.ok(Math.abs(rows[0].v)<1e-8);
+ const noWind=context.csvToRows('PRES,HGHT,TEMP,DWPT\n1000,40,15,10\n900,1000,8,2');assert.equal(noWind[0].u,undefined);
+ const missing=fixture();delete missing.levels[0].wind_speed_ms;assert.equal(context.dwdToRows(missing,'10035','2026-10-26','00')[0].u,undefined);
 });
 test('surface smoothing softens sharp peaks without modifying input measurements',()=>{
   const mesh=[[{B:0},{B:0},{B:1},{B:0},{B:0},null]];
