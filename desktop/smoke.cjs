@@ -8,6 +8,7 @@ module.exports = window => {
   window.webContents.once('did-finish-load', async()=>{
     try {
       await window.webContents.executeJavaScript(`(()=>{
+        document.getElementById('viewMode').value='air';document.getElementById('airCeiling').value='2500';document.getElementById('airLevel').value='750';
         document.getElementById('viewportSettings').hidden=false;
         const e=document.getElementById('lighting');e.value='55';e.dispatchEvent(new Event('input',{bubbles:true}));
         const t=document.getElementById('textSize');t.value='125';t.dispatchEvent(new Event('input',{bubbles:true}));
@@ -35,6 +36,17 @@ module.exports = window => {
           await document.getElementById('loadSounding').onclick();
           if(!document.getElementById('autoStatus').textContent.startsWith('DWD-Messung geladen')) throw Error(document.getElementById('autoStatus').textContent);
         } else useSounding(dwdToRows(p,'10035','2026-10-26','00'),'DWD-Test Schleswig 10035',p);
+        if(document.getElementById('viewMode').value!=='air'||document.getElementById('airCeiling').value!=='2500'||document.getElementById('airLevel').value!=='750')throw Error('Air view settings were not restored');
+        const airCanvas=document.getElementById('surface'),originalAz=az,originalEl=el,originalZoom=viewZoom;
+        if(airCanvas.dataset.view!=='air'||airCanvas.dataset.windSource!=='sounding'||!document.getElementById('airSource').textContent.includes('Sondenmessung'))throw Error('Measured air column missing');
+        const fixedScale=+airCanvas.dataset.scale;az+=.8;el+=.15;drawSurface();
+        if(+airCanvas.dataset.scale!==fixedScale||viewZoom!==originalZoom)throw Error('Rotating the air column changed zoom');
+        document.getElementById('zoomIn').click();if(+airCanvas.dataset.scale<=fixedScale)throw Error('Manual air zoom failed');
+        az=originalAz;el=originalEl;viewZoom=originalZoom;
+        const initialAir=JSON.stringify(airMassAtHeight(profile(state.gamma),750,sounding,state,soundingBaseline));
+        state.t0+=1;render();if(JSON.stringify(airMassAtHeight(profile(state.gamma),750,sounding,state,soundingBaseline))===initialAir)throw Error('Air column did not react to weather changes');restoreBoundaryConditions();
+        document.getElementById('viewMode').value='expert';drawSurface();
+        const expertScale=+airCanvas.dataset.scale;az+=.7;el+=.15;drawSurface();if(+airCanvas.dataset.scale!==expertScale)throw Error('Rotating the expert view changed zoom');az=originalAz;el=originalEl;drawSurface();
         const flight=document.getElementById('flightSummary').textContent;
         if(!flight.includes('31.346')||!flight.includes('Landepunkt'))throw Error('Flight endpoint summary is missing');
         if(!${live}&&!flight.includes('00:35:26'))throw Error('Decoded endpoint time is missing');
@@ -97,6 +109,9 @@ module.exports = window => {
       const closed=await window.webContents.executeJavaScript("({tile:document.getElementById('surfacePanel').getBoundingClientRect().height,canvas:document.getElementById('surface').getBoundingClientRect().height,sliderGap:Math.abs(document.getElementById('surface').getBoundingClientRect().top-document.getElementById('sliders').getBoundingClientRect().top),helpCollapsed:!document.getElementById('soundingHelp').open,csvHintRemoved:!document.body.textContent.includes('CSV-Spalten:')})");
       if(closed.canvas<=layout.canvasHeight||closed.sliderGap>50||!closed.helpCollapsed||!closed.csvHintRemoved)throw Error('Shared slider/viewport row: '+JSON.stringify(closed));
       await fs.writeFile(path.join(output,'windows-closed.png'),(await window.webContents.capturePage()).toPNG());
+      await window.webContents.executeJavaScript("document.getElementById('viewMode').value='air';drawSurface();document.getElementById('surfacePanel').scrollIntoView();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+      await fs.writeFile(path.join(output,'air-column-desktop.png'),(await window.webContents.capturePage()).toPNG());
+      await window.webContents.executeJavaScript("document.getElementById('viewMode').value='expert';drawSurface()");
       window.setContentSize(1440,1500);
       await window.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
       await fs.writeFile(path.join(output,'windows-layout.png'),(await window.webContents.capturePage()).toPNG());
@@ -171,6 +186,9 @@ module.exports = window => {
       await window.webContents.executeJavaScript('hideTextAbbreviationTooltip()');
 
       window.setContentSize(390,844);
+      await window.webContents.executeJavaScript("document.getElementById('learningHelp').close();document.getElementById('viewMode').value='air';drawSurface();document.getElementById('surfacePanel').scrollIntoView();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+      const airMobile=await window.webContents.executeJavaScript("({overflow:document.documentElement.scrollWidth>innerWidth+1,source:document.getElementById('surface').dataset.windSource})");if(airMobile.overflow||airMobile.source!=='sounding')throw Error('Mobile air column overflow or wind data missing');
+      await fs.writeFile(path.join(output,'air-column-mobile.png'),(await window.webContents.capturePage()).toPNG());
       await window.webContents.executeJavaScript("openLearningTopic('gamma');new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
       const learningMobile=await window.webContents.executeJavaScript("(()=>{const d=document.getElementById('learningHelp'),r=d.getBoundingClientRect();return {width:r.width,height:r.height,inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,overflow:d.scrollWidth>d.clientWidth+1}})()");
       if(!learningMobile.inside||learningMobile.overflow)throw Error('Learning mobile overflow: '+JSON.stringify(learningMobile));
