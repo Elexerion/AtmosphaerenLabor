@@ -3,6 +3,15 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 module.exports = window => {
   const errors = [];
+  let latestPaint=null;
+  window.webContents.on('paint',(_event,_dirty,image)=>{latestPaint=image});
+  const captureWindow=async()=>{
+    if(!window.webContents.isOffscreen())return window.webContents.capturePage();
+    await new Promise(resolve=>setTimeout(resolve,300));
+    await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);window.webContents.removeListener('paint',done);resolve()};window.webContents.once('paint',done);timer=setTimeout(done,1500);window.webContents.invalidate()});
+    await new Promise(resolve=>setTimeout(resolve,50));
+    if(!latestPaint||latestPaint.isEmpty())throw Error('Offscreen renderer did not paint a frame');return latestPaint;
+  };
   window.webContents.on('console-message', (_event, level, message) => {if(level>=3) errors.push(message)});
   const timeout=setTimeout(()=>app.exit(1),30000);
   window.webContents.once('did-finish-load', async()=>{
@@ -15,10 +24,12 @@ module.exports = window => {
         state.wind0=12;document.getElementById('wind0').value='12';
         document.getElementById('smoothSurface').checked=false;
         document.getElementById('chartCeiling').value='2500';document.getElementById('chartText').value='140';document.getElementById('chartZoom').value='170';document.getElementById('referenceProfiles').checked=false;
+        document.getElementById('airAnimate').checked=true;document.getElementById('airTrack').checked=true;roll=.25;
         az=-.7;viewZoom=.9;saveSettings();
       })()`);
       await new Promise(resolve=>{window.webContents.once('did-finish-load',resolve);window.webContents.reload()});
-      const restored=await window.webContents.executeJavaScript(`({lightPower,textScale,az,viewZoom,wind:state.wind0,smooth:document.getElementById('smoothSurface').checked,open:!document.getElementById('viewportSettings').hidden,chartCeiling:+document.getElementById('chartCeiling').value,chartText:+document.getElementById('chartText').value,chartZoom:+document.getElementById('chartZoom').value,references:document.getElementById('referenceProfiles').checked})`);
+      const restored=await window.webContents.executeJavaScript(`({lightPower,textScale,az,roll,animate:document.getElementById('airAnimate').checked,track:document.getElementById('airTrack').checked,viewZoom,wind:state.wind0,smooth:document.getElementById('smoothSurface').checked,open:!document.getElementById('viewportSettings').hidden,chartCeiling:+document.getElementById('chartCeiling').value,chartText:+document.getElementById('chartText').value,chartZoom:+document.getElementById('chartZoom').value,references:document.getElementById('referenceProfiles').checked})`);
+      if(restored.roll!==.25||!restored.animate||!restored.track)throw Error('Motion and roll settings not restored');
       if(restored.lightPower!==.55||restored.textScale!==1.25||restored.az!==-.7||restored.viewZoom!==.9||restored.wind!==12||restored.smooth!==false||!restored.open||restored.chartCeiling!==2500||restored.chartText!==140||restored.chartZoom!==170||restored.references!==false)throw Error('Settings not restored: '+JSON.stringify(restored));
       await window.webContents.executeJavaScript(`(()=>{
         document.getElementById('lighting').value='75';document.getElementById('lighting').dispatchEvent(new Event('input',{bubbles:true}));
@@ -39,6 +50,17 @@ module.exports = window => {
         if(document.getElementById('viewMode').value!=='air'||document.getElementById('airCeiling').value!=='2500'||document.getElementById('airLevel').value!=='750')throw Error('Air view settings were not restored');
         const airCanvas=document.getElementById('surface'),originalAz=az,originalEl=el,originalZoom=viewZoom;
         if(airCanvas.dataset.view!=='air'||airCanvas.dataset.windSource!=='sounding'||!document.getElementById('airSource').textContent.includes('Sondenmessung'))throw Error('Measured air column missing');
+        if(!${live}&&(airCanvas.dataset.trackKind!=='measured'||+airCanvas.dataset.trackPoints<100))throw Error('Measured balloon path missing');
+        document.getElementById('surfacePanel').scrollIntoView();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const physicsBefore=JSON.stringify({state,sounding,cached}),firstFrame=airFrameCount;
+        await new Promise(resolve=>setTimeout(resolve,220));if(airFrameCount<=firstFrame+1)throw Error('Wind particles did not animate '+JSON.stringify({firstFrame,frames:airFrameCount,visible:airVisible,hidden:document.hidden,raf:airAnimationFrame,checked:document.getElementById('airAnimate').checked,rect:airCanvas.getBoundingClientRect().toJSON()}));
+        const motionControl=document.getElementById('airAnimate');motionControl.checked=false;motionControl.dispatchEvent(new Event('change',{bubbles:true}));
+        const pausedFrame=airFrameCount;await new Promise(resolve=>setTimeout(resolve,140));if(airFrameCount!==pausedFrame||airAnimationFrame)throw Error('Particle pause failed');
+        if(JSON.stringify({state,sounding,cached})!==physicsBefore)throw Error('Particle animation changed meteorological data');
+        const cameraScale=+airCanvas.dataset.scale;document.getElementById('airAbove').click();if(el!==Math.PI/2)throw Error('Top view failed');
+        airCanvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));if(el<=Math.PI/2||+airCanvas.dataset.scale!==cameraScale)throw Error('Free tilt or fixed zoom failed');
+        airCanvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true}));if(roll===0)throw Error('Roll rotation failed');
+        document.getElementById('airSide').click();motionControl.checked=true;motionControl.dispatchEvent(new Event('change',{bubbles:true}));
         const fixedScale=+airCanvas.dataset.scale;az+=.8;el+=.15;drawSurface();
         if(+airCanvas.dataset.scale!==fixedScale||viewZoom!==originalZoom)throw Error('Rotating the air column changed zoom');
         document.getElementById('zoomIn').click();if(+airCanvas.dataset.scale<=fixedScale)throw Error('Manual air zoom failed');
@@ -104,21 +126,26 @@ module.exports = window => {
       const output=app.commandLine.getSwitchValue('smoke-output');
       await fs.mkdir(output,{recursive:true});
       await fs.writeFile(path.join(output,'windows-smoke.json'),JSON.stringify({...result,restored,layout},null,2));
-      await fs.writeFile(path.join(output,'windows-smoke.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'windows-smoke.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript("document.getElementById('viewportSettingsButton').click();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
       const closed=await window.webContents.executeJavaScript("({tile:document.getElementById('surfacePanel').getBoundingClientRect().height,canvas:document.getElementById('surface').getBoundingClientRect().height,sliderGap:Math.abs(document.getElementById('surface').getBoundingClientRect().top-document.getElementById('sliders').getBoundingClientRect().top),helpCollapsed:!document.getElementById('soundingHelp').open,csvHintRemoved:!document.body.textContent.includes('CSV-Spalten:')})");
       if(closed.canvas<=layout.canvasHeight||closed.sliderGap>50||!closed.helpCollapsed||!closed.csvHintRemoved)throw Error('Shared slider/viewport row: '+JSON.stringify(closed));
-      await fs.writeFile(path.join(output,'windows-closed.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'windows-closed.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript("document.getElementById('viewMode').value='air';drawSurface();document.getElementById('surfacePanel').scrollIntoView();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-      await fs.writeFile(path.join(output,'air-column-desktop.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'air-column-desktop.png'),(await captureWindow()).toPNG());
+      await window.webContents.executeJavaScript("document.getElementById('airAbove').click();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+      await fs.writeFile(path.join(output,'air-column-above.png'),(await captureWindow()).toPNG());
+      await window.webContents.executeJavaScript("el=2.1;roll=.5;drawSurface();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+      await fs.writeFile(path.join(output,'air-column-tilted.png'),(await captureWindow()).toPNG());
+      await window.webContents.executeJavaScript("document.getElementById('airSide').click()");
       await window.webContents.executeJavaScript("document.getElementById('viewMode').value='expert';drawSurface()");
       window.setContentSize(1440,1500);
       await window.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-      await fs.writeFile(path.join(output,'windows-layout.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'windows-layout.png'),(await captureWindow()).toPNG());
       window.setContentSize(1440,1100);
       await window.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
       await window.webContents.executeJavaScript("document.querySelector('.plots').scrollIntoView();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-      await fs.writeFile(path.join(output,'diagram-annotations.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'diagram-annotations.png'),(await captureWindow()).toPNG());
       await fs.writeFile(path.join(output,'annotation-checks.json'),JSON.stringify(await window.webContents.executeJavaScript("({flight:document.getElementById('flightSummary').textContent,temp:document.getElementById('tempPoints').textContent,buoy:document.getElementById('buoyPoints').textContent})"),null,2));
       const chartChecks=await window.webContents.executeJavaScript(`(()=>{
         const metrics=document.getElementById('metrics').textContent,measurements=JSON.stringify(sounding),width=+document.getElementById('temp').dataset.xMax-+document.getElementById('temp').dataset.xMin;
@@ -142,17 +169,17 @@ module.exports = window => {
         return {focus,focusedWidth,zoomWidth,textScale:1.8};
       })()`);
       await window.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-      await fs.writeFile(path.join(output,'diagram-focus.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'diagram-focus.png'),(await captureWindow()).toPNG());
       await fs.writeFile(path.join(output,'chart-checks.json'),JSON.stringify(chartChecks,null,2));
       await window.webContents.executeJavaScript("showGraphTooltip('CAPE',window.innerWidth-430,300,true,'temp')");
-      await fs.writeFile(path.join(output,'graph-tooltip.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'graph-tooltip.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript('hideGraphTooltip()');
 
       window.setMinimumSize(320,400);window.setContentSize(390,844);
       await window.webContents.executeJavaScript("document.getElementById('viewportSettingsButton').click();document.getElementById('surfacePanel').scrollIntoView();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
       const mobile=await window.webContents.executeJavaScript("(()=>{const p=document.getElementById('surfacePanel').getBoundingClientRect(),c=document.getElementById('surface').getBoundingClientRect();return {width:p.width,height:p.height,inside:c.bottom<=p.bottom}})()");
       if(!mobile.inside||mobile.width>390||mobile.height>844)throw Error('Small viewport overflow: '+JSON.stringify(mobile));
-      await fs.writeFile(path.join(output,'windows-mobile.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'windows-mobile.png'),(await captureWindow()).toPNG());
       await fs.writeFile(path.join(output,'layout-checks.json'),JSON.stringify({closed,mobile},null,2));
       window.setContentSize(1440,1000);
       const learning=await window.webContents.executeJavaScript(`(()=>{
@@ -179,23 +206,23 @@ module.exports = window => {
         openLearningTopic('t0');return {topics:learningTopics().length,weather:learningTopics().filter(t=>t.group==='weather').length,exercises:learningTopics().filter(t=>t.group==='practice').length};
       })()`);
       await window.webContents.executeJavaScript('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-      await fs.writeFile(path.join(output,'learning-desktop.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'learning-desktop.png'),(await captureWindow()).toPNG());
       await fs.writeFile(path.join(output,'learning-checks.json'),JSON.stringify(learning,null,2));
       await window.webContents.executeJavaScript("openLearningTopic('referenceProfiles');document.querySelector('#learn-referenceProfiles [data-text-abbr=ICAO]').click()");
-      await fs.writeFile(path.join(output,'bilingual-learning.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'bilingual-learning.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript('hideTextAbbreviationTooltip()');
 
       window.setContentSize(390,844);
       await window.webContents.executeJavaScript("document.getElementById('learningHelp').close();document.getElementById('viewMode').value='air';drawSurface();document.getElementById('surfacePanel').scrollIntoView();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
       const airMobile=await window.webContents.executeJavaScript("({overflow:document.documentElement.scrollWidth>innerWidth+1,source:document.getElementById('surface').dataset.windSource})");if(airMobile.overflow||airMobile.source!=='sounding')throw Error('Mobile air column overflow or wind data missing');
-      await fs.writeFile(path.join(output,'air-column-mobile.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'air-column-mobile.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript("openLearningTopic('gamma');new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
       const learningMobile=await window.webContents.executeJavaScript("(()=>{const d=document.getElementById('learningHelp'),r=d.getBoundingClientRect();return {width:r.width,height:r.height,inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,overflow:d.scrollWidth>d.clientWidth+1}})()");
       if(!learningMobile.inside||learningMobile.overflow)throw Error('Learning mobile overflow: '+JSON.stringify(learningMobile));
-      await fs.writeFile(path.join(output,'learning-mobile.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'learning-mobile.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript("const mobileTerm=document.querySelector('#learn-gamma [data-text-abbr=LFC]')||document.querySelector('#learn-gamma [data-text-abbr]');mobileTerm.click()");
       const popupMobile=await window.webContents.executeJavaScript("(()=>{const tip=document.getElementById('abbrTooltip'),r=tip.getBoundingClientRect();return {visible:!tip.hidden,inside:r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}})()");if(!popupMobile.visible||!popupMobile.inside)throw Error('Bilingual mobile tooltip overflow');
-      await fs.writeFile(path.join(output,'bilingual-mobile.png'),(await window.webContents.capturePage()).toPNG());
+      await fs.writeFile(path.join(output,'bilingual-mobile.png'),(await captureWindow()).toPNG());
       await window.webContents.executeJavaScript('hideTextAbbreviationTooltip()');
 
       await window.webContents.executeJavaScript("document.getElementById('closeLearning').click()");
