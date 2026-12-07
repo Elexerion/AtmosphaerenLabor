@@ -15,6 +15,7 @@ vm.runInContext(script.slice(script.indexOf('function es('),script.indexOf('// P
 for(const name of ['parseSoundingRows','csvToRows','dwdToRows','smoothSurfaceMesh','diagnostics','rowAtHeight','chartLandmarks','arrangeCallouts','flightEndpointInfo','cloudScenario','cloudSymbol','cloudFormHint','visibleChartRows','freezingPoints','lowerChartFocus','horizontalChartRange','surfaceCoordinates','heightPressureTicks','sampleHeightSurface','adjustedSoundingPoint','graphTermKeys','graphHelpHit','compareStabilityGradient','saturatedStabilityGradient','stabilityLayers','stabilityDescription','referenceTemperatureLines','explanatoryAbbreviations','buildAbbreviationMatcher','explanatoryAbbreviationMatches','learningTopics','learningText','matchingLearningTopics']) vm.runInContext(extract(name),context);
 for(const name of ['windVector','windAtHeight','airMassAtHeight','airMassCloudLayers','airTemperatureColor'])vm.runInContext(extract(name),context);
 for(const name of ['rotateAirPoint','airParticlePoint','balloonTrackData'])vm.runInContext(extract(name),context);
+for(const name of ['cylinderCapStyle','balloonTimeline','balloonPositionAt','advanceBalloonTime','playbackDuration'])vm.runInContext(extract(name),context);
 const fixture=()=>JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'fixtures/profile.json'),'utf8'));
 
 test('air column wind vectors preserve FROM convention, calm and circular direction interpolation',()=>{
@@ -41,6 +42,31 @@ test('camera rotates freely over top and bottom, rolls and preserves distances',
  const length=p=>Math.hypot(...p);assert.ok(Math.abs(length(a)-Math.hypot(.5,.2,1))<1e-10);assert.ok(Math.abs(length(a)-length(b))<1e-10);
  assert.ok(Math.abs(c[0]+a[1])<1e-10);assert.ok(Math.abs(c[1]-a[0])<1e-10);assert.notEqual(a[1],b[1]);
  assert.ok(context.rotateAirPoint(0,1,0,0,Math.PI/2)[1]<0);assert.ok(context.rotateAirPoint(0,0,1,0,Math.PI/2)[2]<0);
+});
+
+test('cylinder cap colors distinguish top and base, with darker back faces',()=>{
+ const top=context.cylinderCapStyle(true,-.5),base=context.cylinderCapStyle(false,-.5);
+ assert.equal(top.front,true);assert.equal(base.front,false);assert.notEqual(top.fill,base.fill);assert.equal(top.face,'Oberseite');
+ const below=context.cylinderCapStyle(false,.5);assert.equal(below.front,true);assert.equal(below.face,'Unterseite');assert.notEqual(below.fill,base.fill);
+ assert.notEqual(context.cylinderCapStyle(true,.5).fill,top.fill);
+});
+
+test('balloon playback uses UTC time interpolation, respects position/time gaps and has exact speed/end handling',()=>{
+ const stamp=n=>new Date(Date.UTC(2026,0,1,23,59,50)+n*1000).toISOString();
+ const track={kind:'measured',segments:[[{z:0,east:0,north:0,time:stamp(0)},{z:100,east:2,north:1,time:stamp(10)}],[{z:200,east:4,north:2,time:stamp(20)},{z:300,east:6,north:3,time:stamp(30)}]]};
+ const before=JSON.stringify(track),timeline=context.balloonTimeline(track),mid=context.balloonPositionAt(timeline,Date.parse(stamp(5)));
+ assert.equal(timeline.available,true);assert.equal(mid.z,50);assert.equal(mid.east,1);assert.equal(mid.north,.5);assert.equal(context.balloonPositionAt(timeline,Date.parse(stamp(15))),null);
+ assert.equal(context.balloonPositionAt(timeline,timeline.end).z,300);assert.equal(context.balloonPositionAt(timeline,timeline.end+1),null);
+ assert.equal(context.advanceBalloonTime(timeline.start,timeline.end,.5,30),timeline.start+15000);assert.equal(context.advanceBalloonTime(timeline.end-10,timeline.end,1,120),timeline.end);
+ assert.equal(context.playbackDuration(3661),'1:01:01');assert.equal(JSON.stringify(track),before);
+ assert.equal(context.balloonTimeline({kind:'endpoints',segments:track.segments}).available,false);
+ const noTimes={kind:'measured',segments:[track.segments[0].map(({time,...p})=>p)]};assert.equal(context.balloonTimeline(noTimes).available,false);
+ const broken={kind:'measured',segments:[[track.segments[0][0],{...track.segments[0][1],time:null},track.segments[1][0]]]};assert.equal(context.balloonTimeline(broken).available,false);
+});
+
+test('visible balloon playback ends at the height crop with an interpolated measurement time',()=>{
+ const track=context.balloonTrackData({trajectory:[{height_m:50,latitude:54,longitude:10,time:'2026-01-01T00:00:00Z'},{height_m:550,latitude:54.01,longitude:10.01,time:'2026-01-01T00:00:10Z'}]},null,50,250);
+ const timeline=context.balloonTimeline(track);assert.equal(timeline.end-timeline.start,5000);assert.equal(context.balloonPositionAt(timeline,timeline.end).z,250);
 });
 
 test('balloon path uses measured positions, breaks gaps, crops at visible height and does not connect endpoints',()=>{
@@ -92,6 +118,8 @@ test('CSV wind retains explicit units and never invents measurements for absent 
  const rows=context.csvToRows(csv);assert.equal(rows.length,2);assert.ok(Math.abs(rows[0].u-20*.514444)<1e-8);assert.ok(Math.abs(rows[0].v)<1e-8);
  const noWind=context.csvToRows('PRES,HGHT,TEMP,DWPT\n1000,40,15,10\n900,1000,8,2');assert.equal(noWind[0].u,undefined);
  const missing=fixture();delete missing.levels[0].wind_speed_ms;assert.equal(context.dwdToRows(missing,'10035','2026-10-26','00')[0].u,undefined);
+ const timed=context.csvToRows('PRES,HGHT,TEMP,DWPT,latitude,longitude,time\n1000,50,15,10,54,10,2026-01-01T00:00:00Z\n900,550,8,2,54.01,10.01,2026-01-01T00:00:10Z');
+ const track=context.balloonTrackData(null,timed.map(r=>({...r,z:r.z-50})),50,500);assert.equal(context.balloonTimeline(track).available,true);
 });
 test('surface smoothing softens sharp peaks without modifying input measurements',()=>{
   const mesh=[[{B:0},{B:0},{B:1},{B:0},{B:0},null]];
